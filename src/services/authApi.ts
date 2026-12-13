@@ -1,7 +1,6 @@
+import { API_BASE } from '@/config/api';
 import { GENRE_ID_TO_NAME } from '@/data/discoveryCatalog';
 import type { UserBackendPreferences, UserProfile } from '@/types/cineverse';
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 
 interface ApiUserPayload {
   id: string;

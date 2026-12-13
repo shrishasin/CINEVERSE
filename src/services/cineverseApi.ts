@@ -1,3 +1,4 @@
+import { API_BASE } from '@/config/api';
 import {
   filterDemoTitles,
   getDemoCelebrities,
@@ -86,7 +87,6 @@ export const ALL_LANGUAGES: { code: string; label: string }[] = [
   { code: 'es', label: 'Spanish' },
 ];
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 const ENV_FALLBACK_DEFAULT = import.meta.env.VITE_ENABLE_OFFLINE_DEMO_FALLBACK !== 'false';
 
 export interface ProviderRuntimeStatus {
@@ -143,6 +143,18 @@ function markLiveSuccess(): void {
   }
 }
 
+function normalizeApiData<T>(raw: unknown): T {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.results) && !Array.isArray(obj.items)) {
+      return {
+        ...obj,
+        items: obj.results,
+      } as T;
+    }
+  }
+  return raw as T;
+}
 function markOfflineFallbackActive(reason: string): void {
   runtimeStatus = {
     isOfflineDemoMode: true,
@@ -223,37 +235,77 @@ async function apiGet<T>(
     );
   }
 
-  const payload = (await response.json().catch(() => null)) as
-    | { success: true; data: T }
-    | { success: false; error?: { message?: string; code?: string } }
-    | null;
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json')
+    ? ((await response.json().catch(() => null)) as
+        | { success: true; data: T }
+        | { success: false; error?: { message?: string; code?: string } }
+        | T
+        | null)
+    : null;
 
-  if (!response.ok || !payload || !payload.success) {
-    const msg =
-      payload && !payload.success && payload.error?.message
-        ? payload.error.message
-        : `Request failed with status ${response.status}`;
-    const code = payload && !payload.success ? payload.error?.code : undefined;
-    throw new ApiClientError(msg, response.status, code);
+  if (!contentType.includes('application/json') && response.ok) {
+    throw new ApiClientError(
+      `API returned non-JSON response (${contentType || 'unknown'}) from ${url}. Verify VITE_API_BASE_URL points to the backend server.`,
+      502,
+      'INVALID_API_RESPONSE'
+    );
   }
 
+  if (!response.ok || !payload) {
+    const errPayload =
+      payload && typeof payload === 'object' && 'error' in payload
+        ? (payload as { error?: { message?: string; code?: string } }).error
+        : undefined;
+    const msg = errPayload?.message || `Request failed with status ${response.status}`;
+    throw new ApiClientError(msg, response.status, errPayload?.code);
+  }
+
+  if (typeof payload === 'object' && 'success' in payload) {
+    if (!payload.success) {
+      const errPayload = (payload as { error?: { message?: string; code?: string } }).error;
+      throw new ApiClientError(
+        errPayload?.message || `Request failed with status ${response.status}`,
+        response.status,
+        errPayload?.code
+      );
+    }
+    const unwrapped = normalizeApiData<T>((payload as { data: unknown }).data);
+    markLiveSuccess();
+    if (ttl > 0) {
+      clientCache.set(url, { value: unwrapped, expiresAt: Date.now() + ttl });
+    }
+    return unwrapped;
+  }
+
+  // Fallback for direct JSON payloads without { success, data } wrapper
+  const normalized = normalizeApiData<T>(payload);
   markLiveSuccess();
-
   if (ttl > 0) {
-    clientCache.set(url, { value: payload.data, expiresAt: Date.now() + ttl });
+    clientCache.set(url, { value: normalized, expiresAt: Date.now() + ttl });
   }
-  return payload.data;
+  return normalized;
 }
 
 async function withControlledFallback<T>(
   liveCall: () => Promise<T>,
-  demoFallback: () => T
+  demoFallback: () => T,
+  endpointLabel = 'tmdb-proxy'
 ): Promise<T> {
   try {
     return await liveCall();
   } catch (err) {
     if (offlineFallbackEnabled && isUnavailableError(err)) {
+      const status = err instanceof ApiClientError ? err.status : 0;
+      const code = err instanceof ApiClientError ? err.code : 'UNKNOWN';
       const msg = err instanceof Error ? err.message : 'Live TMDB proxy unavailable.';
+      console.warn('[CINEVERSE] Live API request failed; activating Offline Demo Mode fallback', {
+        endpoint: endpointLabel,
+        apiBase: API_BASE,
+        status,
+        code,
+        message: msg,
+      });
       markOfflineFallbackActive(msg);
       return demoFallback();
     }
@@ -263,16 +315,26 @@ async function withControlledFallback<T>(
 
 export const cineverseApi = {
   async checkHealth(signal?: AbortSignal): Promise<{ ok: boolean; tmdbConfigured: boolean }> {
-    const url = `${API_BASE}/health`;
-    const res = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' }, signal });
+    const tmdbHealthUrl = `${API_BASE}/health/tmdb`;
+    const res = await fetch(tmdbHealthUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
     const data = (await res.json().catch(() => null)) as
-      | { success?: boolean; status?: string; tmdbConfigured?: boolean }
+      | { success?: boolean; connected?: boolean; error?: string }
       | null;
-    if (!res.ok || !data?.success) {
-      throw new ApiClientError('API health check failed.', res.status);
+    if (!res.ok || !data?.success || !data?.connected) {
+      console.warn('[CINEVERSE] Health check failed', {
+        url: tmdbHealthUrl,
+        status: res.status,
+        error: data?.error,
+      });
+      throw new ApiClientError(data?.error || 'TMDB health check failed.', res.status);
     }
+    clientCache.clear();
     markLiveSuccess();
-    return { ok: true, tmdbConfigured: Boolean(data.tmdbConfigured) };
+    return { ok: true, tmdbConfigured: true };
   },
 
   async getHomeSections(

@@ -38,6 +38,7 @@ import {
   AdminUserDetail,
   AdminUserItem,
 } from '@/services/adminApi';
+import { API_BASE } from '@/config/api';
 import { publicJsonFetch } from '@/services/authApi';
 import {
   DEMO_AWARDS,
@@ -258,7 +259,7 @@ export const AdminPage: React.FC = () => {
     if (activeTab === 'editorial') loadEditorial();
     if (activeTab === 'audit') loadAudit();
     if (activeTab === 'settings') {
-      fetch('/api/health')
+      fetch(`${API_BASE}/health`)
         .then((r) => r.json())
         .then((b) => setHealthInfo(b))
         .catch(() => {
