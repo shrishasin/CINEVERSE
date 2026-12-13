@@ -24,6 +24,10 @@ import { errorHandler, notFoundHandler } from './utils/errors.js';
 
 const app = express();
 
+// Trust the single reverse proxy hop (Render) so req.ip and express-rate-limit
+// accurately identify clients from X-Forwarded-For without allowing IP spoofing.
+app.set('trust proxy', 1);
+
 function normalizeRequestOrigin(origin: string): string {
   const cleaned = origin.trim().replace(/\/+$/, '');
   try {
