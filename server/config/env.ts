@@ -38,12 +38,32 @@ const rawDbUrl = process.env.DATABASE_URL?.trim() ?? '';
 const rawDirectUrl = process.env.DIRECT_URL?.trim() ?? '';
 const rawAccessSecret = process.env.JWT_ACCESS_SECRET?.trim() ?? '';
 const rawRefreshSecret = process.env.JWT_REFRESH_SECRET?.trim() ?? '';
-const rawFrontendOrigins = [
-  process.env.FRONTEND_URL?.trim(),
-  process.env.FRONTEND_ORIGIN?.trim(),
-]
-  .filter((v): v is string => Boolean(v))
-  .join(',');
+function normalizeOriginList(rawValues: (string | undefined)[]): string[] {
+  const normalized = new Set<string>();
+  for (const raw of rawValues) {
+    if (!raw) continue;
+    const unquotedWhole = raw.trim().replace(/^['"]|['"]$/g, '');
+    for (const part of unquotedWhole.split(',')) {
+      const cleaned = part
+        .trim()
+        .replace(/^['"]|['"]$/g, '')
+        .replace(/[\r\n]+/g, '')
+        .replace(/\/+$/, '');
+      if (!cleaned) continue;
+      try {
+        normalized.add(new URL(cleaned).origin.toLowerCase());
+      } catch {
+        normalized.add(cleaned.toLowerCase());
+      }
+    }
+  }
+  return Array.from(normalized);
+}
+
+const parsedFrontendOrigins = normalizeOriginList([
+  process.env.FRONTEND_URL,
+  process.env.FRONTEND_ORIGIN,
+]);
 
 if (isPlaceholderTmdb) {
   throw new Error(
@@ -101,14 +121,8 @@ const nodeEnv = ['development', 'production', 'test'].includes(rawNodeEnv)
 export const env = {
   port: Number(process.env.PORT) || 5000,
   nodeEnv,
-  frontendOrigins: Array.from(
-    new Set(
-      (rawFrontendOrigins || 'http://localhost:5173')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    )
-  ),
+  frontendOrigins:
+    parsedFrontendOrigins.length > 0 ? parsedFrontendOrigins : ['http://localhost:5173'],
   databaseUrl,
   directUrl,
   databaseConfigured: Boolean(databaseUrl),

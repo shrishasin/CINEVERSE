@@ -24,28 +24,46 @@ import { errorHandler, notFoundHandler } from './utils/errors.js';
 
 const app = express();
 
+function normalizeRequestOrigin(origin: string): string {
+  const cleaned = origin.trim().replace(/\/+$/, '');
+  try {
+    return new URL(cleaned).origin.toLowerCase();
+  } catch {
+    return cleaned.toLowerCase();
+  }
+}
+
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    if (!origin) {
+      callback(null, true);
+      return;
+    }
+    const normalized = normalizeRequestOrigin(origin);
+    if (env.frontendOrigins.includes(normalized)) {
+      callback(null, true);
+      return;
+    }
+    console.warn('[CORS] Blocked request from unconfigured origin', {
+      origin: normalized,
+      allowedOrigins: env.frontendOrigins,
+    });
+    callback(null, false);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+  preflightContinue: false,
+  optionsSuccessStatus: 204,
+};
+
+// Execute CORS & explicit preflight handling before security headers, rate limiters, and routes
+app.use(cors(corsOptions));
+app.options('/{*splat}', cors(corsOptions));
+
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
-  })
-);
-
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || env.frontendOrigins.includes(origin)) {
-        callback(null, true);
-        return;
-      }
-      console.warn('[CORS] Blocked request from unconfigured origin', {
-        origin,
-        allowedOrigins: env.frontendOrigins,
-      });
-      callback(null, false);
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
   })
 );
 
@@ -125,6 +143,7 @@ app.use(errorHandler);
 
 const server = app.listen(env.port, () => {
   console.log(`CINEVERSE API server listening on http://localhost:${env.port}`);
+  console.log('[CORS] Allowed frontend origins:', env.frontendOrigins);
 });
 
 async function handleShutdown(signal: string): Promise<void> {
