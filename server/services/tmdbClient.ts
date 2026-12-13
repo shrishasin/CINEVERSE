@@ -13,7 +13,7 @@ const cache = new TtlCache(600);
 
 type QueryParamValue = string | number | boolean | undefined;
 
-function buildTmdbUrl(path: string, params?: Record<string, QueryParamValue>): string {
+function buildSanitizedCacheKey(path: string, params?: Record<string, QueryParamValue>): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const url = new URL(`${env.tmdbBaseUrl}${cleanPath}`);
   if (params) {
@@ -26,22 +26,63 @@ function buildTmdbUrl(path: string, params?: Record<string, QueryParamValue>): s
   return url.toString();
 }
 
-async function fetchOnceWithTimeout<T>(url: string): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), env.tmdbTimeoutMs);
-
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
+function buildOutboundRequest(sanitizedUrl: string): {
+  requestUrl: string;
+  headers: Record<string, string>;
+} {
+  if (env.tmdbAuthMode === 'v3_api_key') {
+    const url = new URL(sanitizedUrl);
+    url.searchParams.set('api_key', env.tmdbToken);
+    return {
+      requestUrl: url.toString(),
       headers: {
-        Authorization: `Bearer ${env.tmdbToken}`,
         Accept: 'application/json',
       },
+    };
+  }
+
+  return {
+    requestUrl: sanitizedUrl,
+    headers: {
+      Authorization: `Bearer ${env.tmdbToken}`,
+      Accept: 'application/json',
+    },
+  };
+}
+
+async function readSanitizedTmdbError(
+  response: Response
+): Promise<{ statusCode?: number; statusMessage?: string }> {
+  try {
+    const data = (await response.json()) as {
+      status_code?: number;
+      status_message?: string;
+    };
+    return {
+      statusCode: data.status_code,
+      statusMessage: data.status_message,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function fetchOnceWithTimeout<T>(sanitizedUrl: string): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), env.tmdbTimeoutMs);
+  const { requestUrl, headers } = buildOutboundRequest(sanitizedUrl);
+  const safePath = new URL(sanitizedUrl).pathname;
+
+  try {
+    const response = await fetch(requestUrl, {
+      method: 'GET',
+      headers,
       signal: controller.signal,
     });
 
     if (response.status === 429) {
       const retryAfter = response.headers.get('Retry-After') ?? 'several';
+      console.warn('[TMDB] Rate limited', { path: safePath, retryAfter });
       throw new ApiError(
         429,
         'TMDB_RATE_LIMITED',
@@ -54,10 +95,29 @@ async function fetchOnceWithTimeout<T>(url: string): Promise<T> {
     }
 
     if (response.status === 401 || response.status === 403) {
-      throw new ApiError(502, 'TMDB_AUTH_ERROR', 'TMDB authentication failed on the backend.');
+      const details = await readSanitizedTmdbError(response);
+      console.error('[TMDB] Upstream authentication failure', {
+        path: safePath,
+        httpStatus: response.status,
+        authMode: env.tmdbAuthMode,
+        tmdbStatusCode: details.statusCode,
+        tmdbMessage: details.statusMessage,
+      });
+      throw new ApiError(
+        502,
+        'TMDB_AUTH_ERROR',
+        'TMDB authentication failed on the backend. Verify TMDB credentials in server environment variables.'
+      );
     }
 
     if (!response.ok) {
+      const details = await readSanitizedTmdbError(response);
+      console.error('[TMDB] Upstream HTTP error', {
+        path: safePath,
+        httpStatus: response.status,
+        tmdbStatusCode: details.statusCode,
+        tmdbMessage: details.statusMessage,
+      });
       throw new ApiError(
         502,
         'TMDB_UPSTREAM_ERROR',
@@ -71,8 +131,10 @@ async function fetchOnceWithTimeout<T>(url: string): Promise<T> {
       throw error;
     }
     if (error instanceof Error && error.name === 'AbortError') {
+      console.error('[TMDB] Request timed out', { path: safePath, timeoutMs: env.tmdbTimeoutMs });
       throw new ApiError(504, 'TMDB_TIMEOUT', 'Upstream TMDB request timed out.');
     }
+    console.error('[TMDB] Network error reaching upstream API', { path: safePath });
     throw new ApiError(502, 'TMDB_NETWORK_ERROR', 'Unable to reach TMDB API.');
   } finally {
     clearTimeout(timer);
@@ -84,11 +146,11 @@ export async function tmdbFetch<T>(
   params?: Record<string, QueryParamValue>,
   ttlMs = CACHE_TTL.short
 ): Promise<T> {
-  const url = buildTmdbUrl(path, params);
+  const cacheKey = buildSanitizedCacheKey(path, params);
 
-  return cache.getOrLoad<T>(url, ttlMs, async () => {
+  return cache.getOrLoad<T>(cacheKey, ttlMs, async () => {
     try {
-      return await fetchOnceWithTimeout<T>(url);
+      return await fetchOnceWithTimeout<T>(cacheKey);
     } catch (firstErr) {
       // Safe bounded single retry only for transient network/upstream 5xx/timeout errors; never retry auth/404/429
       const isTransient =
@@ -100,9 +162,26 @@ export async function tmdbFetch<T>(
         throw firstErr;
       }
       await new Promise((resolve) => setTimeout(resolve, 350));
-      return fetchOnceWithTimeout<T>(url);
+      return fetchOnceWithTimeout<T>(cacheKey);
     }
   });
+}
+
+export async function verifyTmdbConnection(): Promise<{
+  connected: boolean;
+  authMode: typeof env.tmdbAuthMode;
+  error?: string;
+}> {
+  try {
+    await fetchOnceWithTimeout<{ images?: unknown }>(buildSanitizedCacheKey('/configuration'));
+    return { connected: true, authMode: env.tmdbAuthMode };
+  } catch (err) {
+    return {
+      connected: false,
+      authMode: env.tmdbAuthMode,
+      error: err instanceof Error ? err.message : 'TMDB verification failed.',
+    };
+  }
 }
 
 export async function getMovieGenreMap(): Promise<Map<number, string>> {

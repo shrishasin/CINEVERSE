@@ -2,7 +2,35 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const rawToken = process.env.TMDB_API_READ_ACCESS_TOKEN?.trim() ?? '';
+function normalizeTmdbCredential(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/[\r\n]+/g, '')
+    .trim();
+}
+
+const rawReadToken = normalizeTmdbCredential(process.env.TMDB_API_READ_ACCESS_TOKEN ?? '');
+const rawApiKey = normalizeTmdbCredential(process.env.TMDB_API_KEY ?? '');
+const rawToken = rawReadToken || rawApiKey;
+
+const isPlaceholderTmdb =
+  !rawToken ||
+  rawToken === 'your_tmdb_v4_read_access_token_here' ||
+  rawToken === 'your_tmdb_api_key_here';
+
+export type TmdbAuthMode = 'v4_bearer' | 'v3_api_key';
+
+function detectTmdbAuthMode(credential: string): TmdbAuthMode {
+  // TMDB v3 API keys are 32-character hex strings; v4 Read Access Tokens are 3-segment JWTs
+  if (/^[a-f0-9]{32}$/i.test(credential)) {
+    return 'v3_api_key';
+  }
+  return 'v4_bearer';
+}
+
+const tmdbAuthMode = detectTmdbAuthMode(rawToken);
 const rawBaseUrl = (
   process.env.TMDB_API_BASE_URL?.trim() || 'https://api.themoviedb.org/3'
 ).replace(/\/+$/, '');
@@ -17,9 +45,9 @@ const rawFrontendOrigins = [
   .filter((v): v is string => Boolean(v))
   .join(',');
 
-if (!rawToken) {
+if (isPlaceholderTmdb) {
   throw new Error(
-    'Missing TMDB_API_READ_ACCESS_TOKEN in backend environment variables. Configure .env before starting the server.'
+    'Missing or placeholder TMDB_API_READ_ACCESS_TOKEN (or TMDB_API_KEY) in backend environment variables. Configure .env before starting the server.'
   );
 }
 
@@ -90,6 +118,7 @@ export const env = {
   refreshTokenDays: 7,
   jwtConfigured: Boolean(rawAccessSecret && rawRefreshSecret),
   tmdbToken: rawToken,
+  tmdbAuthMode,
   tmdbBaseUrl: rawBaseUrl,
   tmdbTimeoutMs: Number(process.env.TMDB_TIMEOUT_MS) || 9000,
 };

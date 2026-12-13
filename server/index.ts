@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { env } from './config/env.js';
 import { checkDatabaseHealth, shutdownDatabase } from './lib/prisma.js';
+import { verifyTmdbConnection } from './services/tmdbClient.js';
 import { authRouter } from './routes/auth.routes.js';
 import { adminRouter } from './routes/admin.routes.js';
 import { platformRouter } from './routes/platform.routes.js';
@@ -78,8 +79,18 @@ app.get('/api/health', async (_req, res) => {
     success: true,
     status,
     tmdbConfigured: Boolean(env.tmdbToken),
+    tmdbAuthMode: env.tmdbAuthMode,
     database,
     environment: env.nodeEnv,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/health/tmdb', async (_req, res) => {
+  const tmdb = await verifyTmdbConnection();
+  res.status(tmdb.connected ? 200 : 502).json({
+    success: tmdb.connected,
+    ...tmdb,
     timestamp: new Date().toISOString(),
   });
 });
