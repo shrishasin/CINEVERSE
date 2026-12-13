@@ -1,0 +1,355 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum MediaType {
+  MOVIE
+  TV
+}
+
+enum MediaPreference {
+  ALL
+  MOVIE
+  TV
+}
+
+enum ReviewInteractionType {
+  LIKE
+  HELPFUL
+}
+
+enum CommentInteractionType {
+  LIKE
+}
+
+enum DiscussionCategory {
+  GENERAL_DISCUSSION
+  THEORIES_AND_PREDICTIONS
+  ENDING_EXPLAINED
+  CHARACTERS_AND_CASTING
+  RECOMMENDATIONS
+  NEWS_AND_ANNOUNCEMENTS
+}
+
+enum ActivityType {
+  REVIEW
+  DISCUSSION
+  RATING
+  WATCHLIST
+  FAVOURITE
+  LIKE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  username     String   @unique
+  email        String   @unique
+  passwordHash String
+  bio              String     @default("")
+  avatar           String?
+  role             UserRole   @default(USER)
+  status           UserStatus @default(ACTIVE)
+  suspendedAt      DateTime?
+  suspensionReason String?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  preference          UserPreference?
+  watchlist           WatchlistItem[]
+  favourites          Favourite[]
+  watchedTitles       WatchedTitle[]
+  ratings             UserRating[]
+  reviews             UserReview[]
+  reviewInteractions  ReviewInteraction[]
+  discussions         Discussion[]
+  comments            DiscussionComment[]
+  commentInteractions CommentInteraction[]
+  activities          UserActivity[]
+  releaseReminders    ReleaseReminder[]
+  refreshSessions     RefreshSession[]
+  adminAuditLogs      AdminAuditLog[]    @relation("AdminActorLogs")
+  featuredTitles      FeaturedTitle[]
+  editorialEntries    EditorialEntry[]
+}
+
+model UserPreference {
+  id                 String          @id @default(cuid())
+  userId             String          @unique
+  preferredGenres    Int[]           @default([])
+  preferredLanguages String[]        @default([])
+  preferredDecades   String[]        @default([])
+  preferredMediaType MediaPreference @default(ALL)
+  preferredRegion    String          @default("IN")
+  minimumRating      Float           @default(7.0)
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model WatchlistItem {
+  id        String    @id @default(cuid())
+  userId    String
+  tmdbId    Int
+  mediaType MediaType
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tmdbId, mediaType])
+  @@index([userId, createdAt])
+  @@index([tmdbId, mediaType])
+}
+
+model Favourite {
+  id        String    @id @default(cuid())
+  userId    String
+  tmdbId    Int
+  mediaType MediaType
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tmdbId, mediaType])
+  @@index([userId, createdAt])
+  @@index([tmdbId, mediaType])
+}
+
+model WatchedTitle {
+  id        String    @id @default(cuid())
+  userId    String
+  tmdbId    Int
+  mediaType MediaType
+  watchedAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tmdbId, mediaType])
+  @@index([userId, watchedAt])
+  @@index([tmdbId, mediaType])
+}
+
+model UserRating {
+  id        String    @id @default(cuid())
+  userId    String
+  tmdbId    Int
+  mediaType MediaType
+  rating    Int
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tmdbId, mediaType])
+  @@index([tmdbId, mediaType])
+  @@index([userId, updatedAt])
+}
+
+model UserReview {
+  id               String    @id @default(cuid())
+  userId           String
+  tmdbId           Int
+  mediaType        MediaType
+  rating           Int?
+  title            String
+  content          String
+  tags             String[]  @default([])
+  containsSpoilers Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  interactions ReviewInteraction[]
+
+  @@unique([userId, tmdbId, mediaType])
+  @@index([tmdbId, mediaType, createdAt])
+  @@index([userId, createdAt])
+}
+
+model ReviewInteraction {
+  id              String                @id @default(cuid())
+  userId          String
+  reviewId        String
+  interactionType ReviewInteractionType
+  createdAt       DateTime              @default(now())
+
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  review UserReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reviewId, interactionType])
+  @@index([reviewId, interactionType])
+}
+
+model Discussion {
+  id                  String             @id @default(cuid())
+  userId              String
+  title               String
+  content             String
+  category            DiscussionCategory @default(GENERAL_DISCUSSION)
+  tags                String[]           @default([])
+  containsSpoilers    Boolean            @default(false)
+  tmdbId              Int?
+  mediaType           MediaType?
+  associatedTitleName String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  user     User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comments DiscussionComment[]
+
+  @@index([category, createdAt])
+  @@index([tmdbId, mediaType])
+  @@index([userId, createdAt])
+}
+
+model DiscussionComment {
+  id               String   @id @default(cuid())
+  discussionId     String
+  userId           String
+  parentCommentId  String?
+  content          String
+  containsSpoilers Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  discussion   Discussion           @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       DiscussionComment?   @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies      DiscussionComment[]  @relation("CommentReplies")
+  interactions CommentInteraction[]
+
+  @@index([discussionId, createdAt])
+  @@index([parentCommentId])
+  @@index([userId, createdAt])
+}
+
+model CommentInteraction {
+  id              String                 @id @default(cuid())
+  userId          String
+  commentId       String
+  interactionType CommentInteractionType @default(LIKE)
+  createdAt       DateTime               @default(now())
+
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment DiscussionComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, commentId, interactionType])
+  @@index([commentId, interactionType])
+}
+
+model UserActivity {
+  id           String       @id @default(cuid())
+  userId       String
+  activityType ActivityType
+  tmdbId       Int?
+  mediaType    MediaType?
+  metadata     Json?
+  createdAt    DateTime     @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([activityType, createdAt])
+}
+
+model ReleaseReminder {
+  id          String    @id @default(cuid())
+  userId      String
+  tmdbId      Int
+  mediaType   MediaType
+  releaseDate DateTime
+  isEnabled   Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tmdbId, mediaType])
+  @@index([userId, isEnabled, releaseDate])
+}
+
+model RefreshSession {
+  id                String    @id @default(cuid())
+  userId            String
+  tokenHash         String    @unique
+  familyId          String
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?
+  userAgent         String?
+  ipAddress         String?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model AdminAuditLog {
+  id           String   @id @default(cuid())
+  adminId      String
+  actionType   String
+  targetEntity String
+  targetId     String
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  admin User @relation("AdminActorLogs", fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, createdAt])
+  @@index([actionType, createdAt])
+  @@index([targetEntity, targetId])
+}
+
+model FeaturedTitle {
+  id             String    @id @default(cuid())
+  tmdbId         Int
+  mediaType      MediaType
+  title          String
+  section        String    @default("HOMEPAGE_SPOTLIGHT")
+  editorialLabel String?
+  collectionName String?
+  priority       Int       @default(0)
+  isActive       Boolean   @default(true)
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@unique([tmdbId, mediaType, section])
+  @@index([section, isActive, priority])
+}
+
+model EditorialEntry {
+  id          String   @id @default(cuid())
+  kind        String   @default("ANNOUNCEMENT")
+  title       String
+  summary     String
+  category    String   @default("Platform Update")
+  isPublished Boolean  @default(true)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([kind, isPublished, createdAt])
+}
